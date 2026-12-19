@@ -3,12 +3,15 @@ package com.kaan.sozakisi
 import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
-import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -19,16 +22,17 @@ import android.text.Spanned
 import android.text.TextPaint
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.button.MaterialButton
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.kaan.sozakisi.databinding.ActivityLyricsBinding
+import com.kaan.sozakisi.databinding.SheetWordBinding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,29 +44,21 @@ import kotlin.math.max
 
 /**
  * Sözlerin aktığı ekran. Kilit ekranının ÜSTÜNDE de görünür (showWhenLocked),
- * yani telefonun kilidini açmadan bakabilir, kelimelere dokunabilirsiniz.
+ * yani kilidi açmadan bakabilir, kelimelere dokunabilirsiniz.
  */
 class LyricsActivity : AppCompatActivity() {
 
     private data class Row(val root: LinearLayout, val en: TextView, val tr: TextView)
 
-    private val enActive = Color.WHITE
-    private val enDim = Color.parseColor("#7A7A80")
-    private val trActive = Color.parseColor("#FFD166")
-    private val trDim = Color.parseColor("#5E5A50")
+    private companion object {
+        const val DIM = 0.32f
+    }
 
+    private lateinit var b: ActivityLyricsBinding
     private lateinit var prefs: SharedPreferences
     private lateinit var db: WordDb
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
-
-    private lateinit var titleView: TextView
-    private lateinit var statusView: TextView
-    private lateinit var scroll: ScrollView
-    private lateinit var container: LinearLayout
-    private lateinit var modeBtn: MaterialButton
-    private lateinit var keepOnBtn: MaterialButton
-    private lateinit var offsetView: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private var msm: MediaSessionManager? = null
@@ -75,12 +71,17 @@ class LyricsActivity : AppCompatActivity() {
     private var offsetMs = 0L
     private var lastUserScroll = 0L
     private var loadJob: Job? = null
+    private var lastArt: Bitmap? = null
+    private var lastArtUri: String? = null
 
     // ---------------------------------------------------------------- yaşam döngüsü
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)
+        b = ActivityLyricsBinding.inflate(layoutInflater)
+        setContentView(b.root)
+
         prefs = getSharedPreferences(Prefs.NAME, MODE_PRIVATE)
         db = WordDb(this)
         tts = TextToSpeech(this) { status ->
@@ -90,8 +91,18 @@ class LyricsActivity : AppCompatActivity() {
             }
         }
         msm = getSystemService(MediaSessionManager::class.java)
-        buildUi()
+
+        setupControls()
         applyKeepOn()
+        b.scroll.setOnTouchListener { _, _ ->
+            lastUserScroll = SystemClock.elapsedRealtime()
+            false
+        }
+        b.scroll.post {
+            // İlk ve son satır da ekranın ortasına gelebilsin
+            val pad = b.scroll.height / 2
+            b.lines.setPadding(b.lines.paddingLeft, pad, b.lines.paddingRight, pad)
+        }
     }
 
     override fun onStart() {
@@ -99,7 +110,7 @@ class LyricsActivity : AppCompatActivity() {
         try {
             msm?.addOnActiveSessionsChangedListener(sessionsListener, listenerComponent(), handler)
         } catch (e: SecurityException) {
-            showStatus("Bildirim erişimi izni gerekli. Uygulamanın ana ekranından izin verin.")
+            showMessage("Bildirim erişimi izni gerekli.\nUygulamanın ana ekranından izin verin.")
         }
         refreshSessions()
         handler.post(tick)
@@ -117,111 +128,51 @@ class LyricsActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    // ---------------------------------------------------------------- arayüz
+    // ---------------------------------------------------------------- kontroller
 
-    private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0E0E10"))
-            setPadding(dp(16), dp(28), dp(16), dp(8))
-        }
-
-        titleView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            setTypeface(typeface, Typeface.BOLD)
-            maxLines = 2
-            text = "Spotify'da bir şarkı açın"
-        }
-        root.addView(titleView)
-
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(6))
-        }
-        modeBtn = smallBtn(modeLabel()) { cycleMode() }
-        val minus = smallBtn("−½") { changeOffset(-500) }
-        offsetView = TextView(this).apply {
-            setTextColor(Color.LTGRAY)
-            textSize = 12f
-            setPadding(dp(4), 0, dp(4), 0)
-        }
-        val plus = smallBtn("+½") { changeOffset(500) }
-        keepOnBtn = smallBtn("") { toggleKeepOn() }
-        val pool = smallBtn("Havuz") { startActivity(Intent(this, WordPoolActivity::class.java)) }
-        listOf(modeBtn, minus, offsetView, plus, keepOnBtn, pool).forEach { bar.addView(it) }
-        root.addView(android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(bar)
-        })
-        updateOffsetLabel()
-
-        statusView = TextView(this).apply {
-            setTextColor(Color.parseColor("#8EC5FF"))
-            textSize = 14f
-            visibility = View.GONE
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        root.addView(statusView)
-
-        container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        scroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            addView(container)
-            setOnTouchListener { _, _ ->
-                lastUserScroll = SystemClock.elapsedRealtime()
-                false
+    private fun setupControls() {
+        b.modeGroup.check(
+            when (mode()) {
+                1 -> b.modeEn.id
+                2 -> b.modeTr.id
+                else -> b.modeBoth.id
             }
+        )
+        b.modeGroup.addOnButtonCheckedListener { _, id, checked ->
+            if (!checked) return@addOnButtonCheckedListener
+            val m = when (id) {
+                b.modeEn.id -> 1
+                b.modeTr.id -> 2
+                else -> 0
+            }
+            prefs.edit().putInt(Prefs.MODE, m).apply()
+            applyMode()
         }
-        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        setContentView(root)
-        scroll.post {
-            // İlk ve son satır da ekranın ortasına gelebilsin diye boşluk
-            val pad = scroll.height / 2
-            container.setPadding(0, pad, 0, pad)
+        b.btnMinus.setOnClickListener { changeOffset(-500) }
+        b.btnPlus.setOnClickListener { changeOffset(500) }
+        b.btnKeepOn.setOnClickListener {
+            val on = !prefs.getBoolean(Prefs.KEEP_ON, false)
+            prefs.edit().putBoolean(Prefs.KEEP_ON, on).apply()
+            applyKeepOn()
+            Toast.makeText(
+                this,
+                if (on) "Ekran bu sayfada kapanmayacak" else "Ekran normal şekilde kapanır",
+                Toast.LENGTH_SHORT
+            ).show()
         }
+        b.btnPool.setOnClickListener { startActivity(Intent(this, WordPoolActivity::class.java)) }
+        updateOffsetLabel()
     }
-
-    private fun smallBtn(label: String, onClick: () -> Unit): MaterialButton =
-        MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-            text = label
-            textSize = 12f
-            isAllCaps = false
-            minWidth = 0
-            minimumWidth = 0
-            insetTop = 0
-            insetBottom = 0
-            setPadding(dp(10), 0, dp(10), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)
-            ).apply { marginEnd = dp(6) }
-            setOnClickListener { onClick() }
-        }
 
     private fun mode(): Int = prefs.getInt(Prefs.MODE, 0)
-
-    private fun modeLabel(): String = when (mode()) {
-        1 -> "EN"
-        2 -> "TR"
-        else -> "EN+TR"
-    }
-
-    private fun cycleMode() {
-        prefs.edit().putInt(Prefs.MODE, (mode() + 1) % 3).apply()
-        modeBtn.text = modeLabel()
-        applyMode()
-    }
 
     private fun applyMode() {
         val m = mode()
         for (r in rows) {
             r.en.visibility = if (m == 2) View.GONE else View.VISIBLE
-            r.tr.visibility = if (m == 1) View.GONE else View.VISIBLE
-            r.tr.textSize = if (m == 2) 22f else 16f
+            r.tr.visibility = if (m == 1 || r.tr.text.isNullOrBlank()) View.GONE else View.VISIBLE
+            r.tr.textSize = if (m == 2) 26f else 18f
+            r.tr.setTypeface(null, if (m == 2) Typeface.BOLD else Typeface.NORMAL)
         }
     }
 
@@ -229,12 +180,7 @@ class LyricsActivity : AppCompatActivity() {
         val on = prefs.getBoolean(Prefs.KEEP_ON, false)
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        keepOnBtn.text = if (on) "Ekran: açık" else "Ekran: normal"
-    }
-
-    private fun toggleKeepOn() {
-        prefs.edit().putBoolean(Prefs.KEEP_ON, !prefs.getBoolean(Prefs.KEEP_ON, false)).apply()
-        applyKeepOn()
+        b.btnKeepOn.alpha = if (on) 1f else 0.4f
     }
 
     private fun changeOffset(delta: Long) {
@@ -243,12 +189,28 @@ class LyricsActivity : AppCompatActivity() {
     }
 
     private fun updateOffsetLabel() {
-        offsetView.text = if (offsetMs == 0L) "0 sn" else String.format(Locale.US, "%+.1f sn", offsetMs / 1000.0)
+        b.offsetText.text = String.format(Locale.US, if (offsetMs == 0L) "%.1fs" else "%+.1fs", offsetMs / 1000.0)
     }
 
-    private fun showStatus(msg: String) {
-        statusView.text = msg
-        statusView.visibility = if (msg.isBlank()) View.GONE else View.VISIBLE
+    private fun showLoading(msg: String) {
+        b.statusBox.visibility = View.VISIBLE
+        b.progress.visibility = View.VISIBLE
+        b.statusText.text = msg
+    }
+
+    private fun showMessage(msg: String) {
+        b.statusBox.visibility = View.VISIBLE
+        b.progress.visibility = View.GONE
+        b.statusText.text = msg
+    }
+
+    private fun hideStatus() {
+        b.statusBox.visibility = View.GONE
+    }
+
+    private fun note(msg: String?) {
+        b.note.text = msg ?: ""
+        b.note.visibility = if (msg.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
     // ---------------------------------------------------------------- Spotify takibi
@@ -275,19 +237,18 @@ class LyricsActivity : AppCompatActivity() {
         try {
             pickController(m.getActiveSessions(listenerComponent()))
         } catch (e: SecurityException) {
-            showStatus("Bildirim erişimi izni gerekli. Uygulamanın ana ekranından izin verin.")
+            showMessage("Bildirim erişimi izni gerekli.\nUygulamanın ana ekranından izin verin.")
         }
     }
 
     private fun pickController(list: List<MediaController>) {
-        // Önce Spotify, yoksa o an çalan herhangi bir müzik uygulaması
         val chosen = list.firstOrNull { it.packageName == SPOTIFY_PACKAGE }
             ?: list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
         if (chosen != null && chosen.sessionToken == controller?.sessionToken) return
         controller?.unregisterCallback(controllerCallback)
         controller = chosen
         if (chosen == null) {
-            showStatus("Spotify'da bir şarkı çalın, sözler burada akacak.")
+            if (lyrics == null) showMessage("🎵\n\nSpotify'da bir şarkı çal,\nsözler burada akacak.")
             return
         }
         chosen.registerCallback(controllerCallback, handler)
@@ -296,6 +257,7 @@ class LyricsActivity : AppCompatActivity() {
 
     private fun onMetadata(md: MediaMetadata?) {
         if (md == null) return
+        setArt(md)
         val title = md.getString(MediaMetadata.METADATA_KEY_TITLE) ?: return
         val artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: ""
@@ -306,8 +268,42 @@ class LyricsActivity : AppCompatActivity() {
         offsetMs = 0
         updateOffsetLabel()
         songLabel = if (artist.isBlank()) title else "$title — $artist"
-        titleView.text = songLabel
+        b.songTitle.text = title
+        b.songArtist.text = artist
         loadLyrics(title, artist, duration)
+    }
+
+    private fun setArt(md: MediaMetadata) {
+        val bmp = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
+        if (bmp != null) {
+            applyArt(bmp)
+            return
+        }
+        val uri = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            ?: md.getString(MediaMetadata.METADATA_KEY_ART_URI)
+        if (uri != null && uri.startsWith("http") && uri != lastArtUri) {
+            lastArtUri = uri
+            lifecycleScope.launch {
+                val loaded = withContext(Dispatchers.IO) { Net.bitmap(uri) }
+                if (loaded != null) applyArt(loaded)
+            }
+        }
+    }
+
+    private fun applyArt(bmp: Bitmap) {
+        if (bmp === lastArt) return
+        lastArt = bmp
+        try {
+            b.artThumb.setImageBitmap(bmp)
+            val small = Bitmap.createScaledBitmap(bmp, 32, 32, true)
+            b.bgArt.setImageBitmap(small)
+            if (Build.VERSION.SDK_INT >= 31) {
+                b.bgArt.setRenderEffect(RenderEffect.createBlurEffect(50f, 50f, Shader.TileMode.CLAMP))
+            }
+        } catch (e: Exception) {
+            // kapak gösterilemezse varsayılan arka plan kalır
+        }
     }
 
     private fun position(c: MediaController): Long {
@@ -323,59 +319,67 @@ class LyricsActivity : AppCompatActivity() {
 
     private fun loadLyrics(title: String, artist: String, durationMs: Long) {
         loadJob?.cancel()
-        container.removeAllViews()
+        b.lines.removeAllViews()
         rows.clear()
         current = -1
         lyrics = null
-        showStatus("Sözler aranıyor…")
+        note(null)
+        showLoading("Sözler aranıyor…")
+        b.scroll.scrollTo(0, 0)
         loadJob = lifecycleScope.launch {
             val l = withContext(Dispatchers.IO) { LyricsRepository.find(title, artist, durationMs) }
             if (l == null) {
-                showStatus("Bu şarkı için söz bulunamadı.")
+                showMessage("😕\n\nBu şarkının sözlerini bulamadım.\nBaşka bir şarkı deneyin.")
                 return@launch
             }
             lyrics = l
             buildRows(l)
-            showStatus(if (l.synced) "Çeviri hazırlanıyor…" else "Zamanlı söz yok, metin akmadan gösteriliyor.")
+            hideStatus()
+            note(if (l.synced) "Çeviri hazırlanıyor…" else "Bu şarkıda zamanlı söz yok; metin akmadan gösteriliyor.")
             try {
-                Translator.ensure()
-                l.lines.forEachIndexed { i, line ->
-                    if (line.text.isNotBlank()) {
-                        val t = Translator.translate(line.text)
-                        rows.getOrNull(i)?.tr?.text = t
+                Translator.translateLines(l.lines.map { it.text }) { i, t ->
+                    rows.getOrNull(i)?.let { r ->
+                        r.tr.text = t
+                        if (mode() != 1) r.tr.visibility = View.VISIBLE
                     }
                 }
-                if (l.synced) showStatus("")
+                if (l.synced) note(null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showStatus("Türkçe çeviri modeli indirilemedi. İnterneti kontrol edin (ilk seferde ~30 MB iner).")
+                note("Çeviri yapılamadı. İnternet bağlantınızı kontrol edin.")
             }
         }
     }
 
     private fun buildRows(l: Lyrics) {
-        val unsynced = !l.synced
+        val startAlpha = if (l.synced) DIM else 1f
+        val white = ContextCompat.getColor(this, R.color.text)
+        val yellow = ContextCompat.getColor(this, R.color.accent)
         l.lines.forEachIndexed { i, line ->
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(9), 0, dp(9))
+                setPadding(0, dp(12), 0, dp(12))
+                alpha = startAlpha
             }
             val en = TextView(this).apply {
-                textSize = 22f
-                setTextColor(if (unsynced) enActive else enDim)
+                textSize = 26f
+                setTextColor(white)
+                setTypeface(typeface, Typeface.BOLD)
+                setLineSpacing(dp(2).toFloat(), 1f)
                 text = clickableLine(line.text, i)
                 movementMethod = LinkMovementMethod.getInstance()
-                highlightColor = Color.TRANSPARENT
+                highlightColor = 0x33FFD166
             }
             val tr = TextView(this).apply {
-                textSize = 16f
-                setTextColor(if (unsynced) trActive else trDim)
-                setPadding(0, dp(2), 0, 0)
+                textSize = 18f
+                setTextColor(yellow)
+                setPadding(0, dp(4), 0, 0)
+                visibility = View.GONE
             }
             root.addView(en)
             root.addView(tr)
-            container.addView(root)
+            b.lines.addView(root)
             rows.add(Row(root, en, tr))
         }
         applyMode()
@@ -392,7 +396,7 @@ class LyricsActivity : AppCompatActivity() {
                 }
 
                 override fun updateDrawState(ds: TextPaint) {
-                    ds.isUnderlineText = false // satırın rengini koru, link gibi görünmesin
+                    ds.isUnderlineText = false
                 }
             }, m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
@@ -402,7 +406,7 @@ class LyricsActivity : AppCompatActivity() {
     private val tick = object : Runnable {
         override fun run() {
             updateCurrentLine()
-            handler.postDelayed(this, 150)
+            handler.postDelayed(this, 120)
         }
     }
 
@@ -419,84 +423,82 @@ class LyricsActivity : AppCompatActivity() {
             if (l.lines[mid].timeMs <= pos) { idx = mid; lo = mid + 1 } else hi = mid - 1
         }
         if (idx == current) return
-        setActive(current, false)
-        setActive(idx, true)
+        rows.getOrNull(current)?.root?.animate()?.alpha(DIM)?.setDuration(300)?.start()
+        rows.getOrNull(idx)?.root?.animate()?.alpha(1f)?.setDuration(300)?.start()
         current = idx
-        if (idx >= 0 && SystemClock.elapsedRealtime() - lastUserScroll > 3000) centerOn(idx)
-    }
-
-    private fun setActive(i: Int, active: Boolean) {
-        val r = rows.getOrNull(i) ?: return
-        r.en.setTextColor(if (active) enActive else enDim)
-        r.tr.setTextColor(if (active) trActive else trDim)
-        r.en.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+        if (idx >= 0 && SystemClock.elapsedRealtime() - lastUserScroll > 3500) centerOn(idx)
     }
 
     private fun centerOn(i: Int) {
         val r = rows.getOrNull(i)?.root ?: return
-        scroll.post {
-            val y = r.top - scroll.height / 2 + r.height / 2
-            scroll.smoothScrollTo(0, max(0, y))
+        b.scroll.post {
+            val y = r.top - b.scroll.height / 2 + r.height / 2
+            b.scroll.smoothScrollTo(0, max(0, y))
         }
     }
 
-    // ---------------------------------------------------------------- kelimeye dokununca
+    // ---------------------------------------------------------------- kelime kartı
 
     private fun onWord(raw: String, lineIndex: Int) {
         val word = raw.replace('’', '\'').lowercase(Locale.US)
         val line = lyrics?.lines?.getOrNull(lineIndex)?.text ?: ""
         val song = songLabel
 
-        val body = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 17f
-            setPadding(dp(24), dp(8), dp(24), dp(4))
-            text = "Bakılıyor…"
+        val s = SheetWordBinding.inflate(layoutInflater)
+        val dialog = BottomSheetDialog(this)
+        dialog.setContentView(s.root)
+
+        s.wWord.text = word
+        s.wIpa.text = ""
+        s.wTr.text = "…"
+        if (line.isNotBlank()) {
+            s.wLine.text = "“$line”"
+            s.wLine.visibility = View.VISIBLE
         }
-        var slow = false
         var removed = false
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(word)
-            .setView(body)
-            .setPositiveButton("Tamam", null)
-            .setNeutralButton("Dinle", null)
-            .setNegativeButton("Havuzdan çıkar") { _, _ ->
-                removed = true
-                lifecycleScope.launch(Dispatchers.IO) { db.remove(word) }
-            }
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                speak(word, slow)
-                slow = !slow // ikinci basışta yavaş okur
-            }
+        s.wSpeak.setOnClickListener { speak(word, false) }
+        s.wSlow.setOnClickListener { speak(word, true) }
+        s.wRemove.setOnClickListener {
+            removed = true
+            lifecycleScope.launch(Dispatchers.IO) { db.remove(word) }
+            s.wSaved.text = "Havuzdan çıkarıldı"
+            s.wSaved.setTextColor(ContextCompat.getColor(this, R.color.text2))
+            s.wRemove.visibility = View.GONE
         }
         dialog.show()
 
         lifecycleScope.launch {
-            val trJob = async { runCatching { Translator.translate(word) }.getOrNull() }
+            val trJob = async { runCatching { Translator.word(word) }.getOrNull() }
             val infoJob = async(Dispatchers.IO) { Dictionary.lookup(word) }
             val tr = trJob.await()
             val info = infoJob.await()
-            body.text = buildString {
-                append("🇹🇷  ").append(tr ?: "(çeviri yok – internet?)")
-                info?.ipa?.let { append("\n🔊  ").append(it) }
-                info?.partOfSpeech?.let { append("\n📘  ").append(it) }
-                info?.definition?.let { append("\n\n").append(it) }
-                if (line.isNotBlank()) append("\n\n“").append(line).append("”")
-                append("\n\n✓ Kelime havuzuna eklendi")
+
+            s.wTr.text = tr?.main ?: "Çeviri bulunamadı"
+            info?.ipa?.let { s.wIpa.text = it }
+            if (tr != null && tr.alts.isNotEmpty()) {
+                s.wAlts.text = tr.alts.joinToString("\n") { (pos, list) -> "$pos:  ${list.joinToString(", ")}" }
+                s.wAlts.visibility = View.VISIBLE
+            }
+            val def = info?.definition
+            if (def != null) {
+                val pos = info?.partOfSpeech
+                s.wDef.text = if (pos != null) "($pos) $def" else def
+                s.wDef.visibility = View.VISIBLE
             }
             if (!removed) {
                 withContext(Dispatchers.IO) {
-                    db.addOrBump(word, tr ?: "", info?.ipa ?: "", line, song)
+                    db.addOrBump(word, tr?.main ?: "", info?.ipa ?: "", line, song)
                 }
             }
         }
     }
 
     private fun speak(text: String, slow: Boolean) {
-        if (!ttsReady) return
-        tts.setSpeechRate(if (slow) 0.55f else 0.95f)
+        if (!ttsReady) {
+            Toast.makeText(this, "Seslendirme hazır değil", Toast.LENGTH_SHORT).show()
+            return
+        }
+        tts.setSpeechRate(if (slow) 0.5f else 0.95f)
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "kelime")
     }
 }

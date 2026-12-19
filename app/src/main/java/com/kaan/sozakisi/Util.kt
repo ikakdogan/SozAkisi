@@ -1,6 +1,8 @@
 package com.kaan.sozakisi
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -24,13 +26,45 @@ fun JSONObject.str(key: String): String? =
     if (!has(key) || isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
 
 object Net {
+    private const val UA = "Mozilla/5.0 (Linux; Android 14) SozAkisi/1.1"
+
+    private fun open(url: String): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            setRequestProperty("User-Agent", UA)
+            connectTimeout = 8000
+            readTimeout = 15000
+        }
+
     fun get(url: String): String? = try {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "SozAkisi/1.0 (Android; kisisel kullanim)")
-        c.connectTimeout = 8000
-        c.readTimeout = 12000
+        val c = open(url)
         try {
             if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readText() } else null
+        } finally {
+            c.disconnect()
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun post(url: String, form: String): String? = try {
+        val c = open(url)
+        try {
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+            c.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
+            if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readText() } else null
+        } finally {
+            c.disconnect()
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun bitmap(url: String): Bitmap? = try {
+        val c = open(url)
+        try {
+            if (c.responseCode == 200) c.inputStream.use { BitmapFactory.decodeStream(it) } else null
         } finally {
             c.disconnect()
         }
