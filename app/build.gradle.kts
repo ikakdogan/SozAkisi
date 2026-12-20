@@ -13,6 +13,10 @@ android {
         targetSdk = 34
         versionCode = 4
         versionName = "1.3"
+        // Sadece telefon işlemcileri (dosya boyutunu küçültür)
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildFeatures {
