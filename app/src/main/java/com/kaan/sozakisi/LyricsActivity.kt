@@ -1,6 +1,11 @@
 package com.kaan.sozakisi
 
+import android.Manifest
+import android.app.Activity
 import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -28,12 +33,15 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.kaan.sozakisi.databinding.ActivityLyricsBinding
 import com.kaan.sozakisi.databinding.SheetWordBinding
@@ -52,7 +60,7 @@ import kotlin.math.max
  */
 class LyricsActivity : AppCompatActivity() {
 
-    private data class Row(val root: LinearLayout, val en: TextView, val tr: TextView)
+    private data class Row(val root: LinearLayout, val en: TextView, val tr: TextView, val text: String)
 
     private companion object {
         const val DIM = 0.35f
@@ -81,6 +89,30 @@ class LyricsActivity : AppCompatActivity() {
     private var savedWords: Set<String> = emptySet()
     private var playerPkg: String? = null
     private var tickCount = 0
+    private var captionMode = false
+    private var captionJob: Job? = null
+    private var partialView: TextView? = null
+
+    private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res[Manifest.permission.RECORD_AUDIO] == true) prepareModelThenCapture()
+        else showMessage("🎙\n\nCanlı altyazı için ses izni gerekiyor.\nİzin vermezsen çalan sesi yazıya dökemem.")
+    }
+
+    private val projectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == Activity.RESULT_OK && data != null) {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, CaptionService::class.java)
+                    .putExtra(CaptionService.EXTRA_CODE, r.resultCode)
+                    .putExtra(CaptionService.EXTRA_DATA, data)
+            )
+            enterCaptionMode()
+        } else {
+            showMessage("🎙\n\nİzin verilmedi. Canlı altyazı için “Başlat”a basman gerekiyor.")
+            b.btnStartCaption.visibility = View.VISIBLE
+        }
+    }
     private val lyricFont by lazy { ResourcesCompat.getFont(this, R.font.jakarta_extrabold) }
     private val trFont by lazy { ResourcesCompat.getFont(this, R.font.jakarta_semibold) }
     private val trFontBold by lazy { ResourcesCompat.getFont(this, R.font.jakarta_extrabold) }
@@ -105,6 +137,9 @@ class LyricsActivity : AppCompatActivity() {
 
         setupControls()
         applyKeepOn()
+        b.btnCaption.setOnClickListener { if (captionMode) stopCaptions() else startCaptions() }
+        b.btnStartCaption.setOnClickListener { startCaptions() }
+        if (CaptionBus.running.value) enterCaptionMode()
         b.scroll.setOnTouchListener { _, _ ->
             lastUserScroll = SystemClock.elapsedRealtime()
             false
@@ -289,6 +324,7 @@ class LyricsActivity : AppCompatActivity() {
         b.songTitle.text = track.title
         val src = playerName(playerPkg)
         b.songArtist.text = listOfNotNull(track.artist.ifBlank { null }, src).joinToString("  ·  ")
+        if (captionMode) return
         loadLyrics(track)
     }
 
@@ -357,6 +393,7 @@ class LyricsActivity : AppCompatActivity() {
         current = -1
         lyrics = null
         note(null)
+        b.btnStartCaption.visibility = View.GONE
         showLoading("Sözler aranıyor…")
         b.scroll.scrollTo(0, 0)
         loadJob = lifecycleScope.launch {
@@ -367,9 +404,10 @@ class LyricsActivity : AppCompatActivity() {
             if (l == null) {
                 showMessage(
                     if (playerPkg == YOUTUBE_PACKAGE)
-                        "🎬\n\nBu videoda şarkı sözü bulamadım.\n\nKonuşma videoları için Android'in Canlı Altyazı özelliğini aç: ses tuşuna bas → altyazı simgesi."
-                    else "😕\n\nBu şarkının sözlerini bulamadım.\nBaşka bir şarkı deneyin."
+                        "🎬\n\nBu bir şarkı değil gibi.\nKonuşmaları canlı altyazıyla yazıya dökebilirim."
+                    else "😕\n\nBu şarkının sözlerini bulamadım.\nİstersen çalan sesi canlı altyazıyla yazıya dökebilirim."
                 )
+                b.btnStartCaption.visibility = View.VISIBLE
                 return@launch
             }
             lyrics = l
@@ -393,42 +431,42 @@ class LyricsActivity : AppCompatActivity() {
     }
 
     private fun buildRows(l: Lyrics) {
-        val startAlpha = if (l.synced) DIM else 1f
-        val white = ContextCompat.getColor(this, R.color.text)
-        val yellow = ContextCompat.getColor(this, R.color.accent)
-        l.lines.forEachIndexed { i, line ->
-            val root = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(12), 0, dp(12))
-                alpha = startAlpha
-                pivotX = 0f
-                if (l.synced) { scaleX = DIM_SCALE; scaleY = DIM_SCALE }
-            }
-            val en = TextView(this).apply {
-                textSize = 27f
-                setTextColor(white)
-                typeface = lyricFont
-                setLineSpacing(dp(2).toFloat(), 1f)
-                text = clickableLine(line.text, i)
-                movementMethod = LinkMovementMethod.getInstance()
-                highlightColor = 0x33FFD166
-            }
-            val tr = TextView(this).apply {
-                textSize = 18f
-                setTextColor(yellow)
-                typeface = trFont
-                setPadding(0, dp(4), 0, 0)
-                visibility = View.GONE
-            }
-            root.addView(en)
-            root.addView(tr)
-            b.lines.addView(root)
-            rows.add(Row(root, en, tr))
-        }
+        l.lines.forEach { line -> rows.add(makeRow(line.text, dimmed = l.synced)) }
         applyMode()
     }
 
-    private fun clickableLine(text: String, lineIndex: Int): CharSequence {
+    /** Bir söz/altyazı satırı: üstte İngilizce (kelimelere dokunulabilir), altta Türkçe. */
+    private fun makeRow(text: String, dimmed: Boolean, index: Int = b.lines.childCount): Row {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+            alpha = if (dimmed) DIM else 1f
+            pivotX = 0f
+            if (dimmed) { scaleX = DIM_SCALE; scaleY = DIM_SCALE }
+        }
+        val en = TextView(this).apply {
+            textSize = 27f
+            setTextColor(ContextCompat.getColor(this@LyricsActivity, R.color.text))
+            typeface = lyricFont
+            setLineSpacing(dp(2).toFloat(), 1f)
+            this.text = clickableLine(text)
+            movementMethod = LinkMovementMethod.getInstance()
+            highlightColor = 0x33FFD166
+        }
+        val tr = TextView(this).apply {
+            textSize = 18f
+            setTextColor(ContextCompat.getColor(this@LyricsActivity, R.color.accent))
+            typeface = trFont
+            setPadding(0, dp(4), 0, 0)
+            visibility = View.GONE
+        }
+        root.addView(en)
+        root.addView(tr)
+        b.lines.addView(root, index)
+        return Row(root, en, tr, text)
+    }
+
+    private fun clickableLine(text: String): CharSequence {
         if (text.isBlank()) return "♪"
         val sp = SpannableString(text)
         val pink = ContextCompat.getColor(this, R.color.pink)
@@ -438,7 +476,7 @@ class LyricsActivity : AppCompatActivity() {
             sp.setSpan(object : ClickableSpan() {
                 override fun onClick(widget: View) {
                     widget.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    onWord(w, lineIndex)
+                    onWord(w, text)
                 }
 
                 override fun updateDrawState(ds: TextPaint) {
@@ -491,9 +529,8 @@ class LyricsActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- kelime kartı
 
-    private fun onWord(raw: String, lineIndex: Int) {
+    private fun onWord(raw: String, line: String) {
         val word = raw.replace('’', '\'').lowercase(Locale.US)
-        val line = lyrics?.lines?.getOrNull(lineIndex)?.text ?: ""
         val song = songLabel
 
         val s = SheetWordBinding.inflate(layoutInflater)
@@ -552,8 +589,156 @@ class LyricsActivity : AppCompatActivity() {
     }
 
     private fun refreshHighlights() {
-        val l = lyrics ?: return
-        rows.forEachIndexed { i, r -> l.lines.getOrNull(i)?.let { r.en.text = clickableLine(it.text, i) } }
+        rows.forEach { r -> r.en.text = clickableLine(r.text) }
+    }
+
+    // ---------------------------------------------------------------- canlı altyazı (konuşma videoları)
+
+    private fun startCaptions() {
+        val need = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = need.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) prepareModelThenCapture() else permLauncher.launch(missing.toTypedArray())
+    }
+
+    private fun prepareModelThenCapture() {
+        b.btnStartCaption.visibility = View.GONE
+        if (VoskModel.isReady(this)) {
+            askProjection()
+            return
+        }
+        showLoading("Konuşma tanıma modeli indiriliyor…\n(bir kereye mahsus, ~40 MB)")
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                VoskModel.download(this@LyricsActivity) { pct ->
+                    runOnUiThread { b.statusText.text = "Konuşma tanıma modeli indiriliyor… %$pct\n(bir kereye mahsus, ~40 MB)" }
+                }
+            }
+            if (ok) askProjection() else {
+                showMessage("Model indirilemedi.\nİnternet bağlantını kontrol edip tekrar dene.")
+                b.btnStartCaption.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun askProjection() {
+        showMessage("🎙\n\nAçılan pencerede “Tüm ekran”ı seçip “Başlat”a bas.\nEkranın görüntüsü kaydedilmez; sadece çalan ses yazıya dökülür.")
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        val intent = if (Build.VERSION.SDK_INT >= 34) {
+            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            mpm.createScreenCaptureIntent()
+        }
+        projectionLauncher.launch(intent)
+    }
+
+    private fun stopCaptions() {
+        CaptionService.stop(this)
+        exitCaptionMode()
+    }
+
+    private fun enterCaptionMode() {
+        if (captionMode) return
+        captionMode = true
+        loadJob?.cancel()
+        lyrics = null
+        rows.clear()
+        current = -1
+        b.lines.removeAllViews()
+        hideStatus()
+        b.btnStartCaption.visibility = View.GONE
+        b.btnCaption.alpha = 1f
+        b.btnCaption.text = "⏹"
+        note("🎙 Canlı altyazı açık: çalan ses yazıya dökülüyor. Durdurmak için ⏹")
+        if (!CaptionBus.running.value) CaptionBus.clear()
+        lifecycleScope.launch { savedWords = withContext(Dispatchers.IO) { db.wordSet() } }
+
+        partialView = TextView(this).apply {
+            textSize = 22f
+            typeface = trFont
+            setTextColor(ContextCompat.getColor(this@LyricsActivity, R.color.text3))
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        b.lines.addView(partialView)
+
+        captionJob?.cancel()
+        captionJob = lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { CaptionBus.lines.collect { renderCaptions(it) } }
+                launch {
+                    CaptionBus.partial.collect { p ->
+                        partialView?.text = if (p.isBlank()) "" else "$p…"
+                        if (p.isNotBlank()) scrollToBottom()
+                    }
+                }
+                launch {
+                    var wasRunning = CaptionBus.running.value
+                    CaptionBus.running.collect { r ->
+                        if (wasRunning && !r && captionMode) exitCaptionMode()
+                        wasRunning = r
+                    }
+                }
+                launch {
+                    CaptionBus.silent.collect { quiet ->
+                        if (!captionMode) return@collect
+                        note(
+                            if (quiet) "Ses gelmiyor. Video oynuyor mu? (YouTube Premium yoksa YouTube'u küçük pencerede açık tut.)"
+                            else "🎙 Canlı altyazı açık: çalan ses yazıya dökülüyor. Durdurmak için ⏹"
+                        )
+                    }
+                }
+                launch {
+                    CaptionBus.status.collect { st -> if (st != null && captionMode) note(st) }
+                }
+            }
+        }
+    }
+
+    private fun renderCaptions(all: List<String>) {
+        if (all.size < rows.size) {
+            rows.forEach { b.lines.removeView(it.root) }
+            rows.clear()
+        }
+        val white = rows.size
+        for (i in white until all.size) {
+            rows.lastOrNull()?.root?.animate()?.alpha(0.55f)?.setDuration(250)?.start()
+            val idx = b.lines.indexOfChild(partialView).let { if (it < 0) b.lines.childCount else it }
+            val r = makeRow(all[i], dimmed = false, index = idx)
+            rows.add(r)
+            applyMode()
+            lifecycleScope.launch {
+                runCatching {
+                    Translator.translateLines(listOf(r.text)) { _, t ->
+                        r.tr.text = t
+                        if (mode() != 1) r.tr.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }
+        if (all.size > white) scrollToBottom()
+    }
+
+    private fun scrollToBottom() {
+        if (SystemClock.elapsedRealtime() - lastUserScroll < 3500) return
+        b.scroll.post {
+            val target = (partialView?.bottom ?: b.lines.height) - b.scroll.height / 2
+            b.scroll.smoothScrollTo(0, max(0, target))
+        }
+    }
+
+    private fun exitCaptionMode() {
+        if (!captionMode) return
+        captionMode = false
+        captionJob?.cancel()
+        captionJob = null
+        partialView = null
+        b.btnCaption.text = "🎙"
+        note(null)
+        trackKey = null
+        rows.clear()
+        b.lines.removeAllViews()
+        refreshSessions()
+        controller?.metadata?.let { onMetadata(it) }
     }
 
     private fun speak(text: String, slow: Boolean) {

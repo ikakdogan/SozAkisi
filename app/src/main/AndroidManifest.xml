@@ -4,6 +4,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Ekran açılınca sözleri kilit ekranında kendiliğinden açabilmek için -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Canlı altyazı: çalan sesi yakalayıp telefonda yazıya dökmek için -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
         <intent>
@@ -39,6 +44,11 @@
             android:name=".WordPoolActivity"
             android:exported="false"
             android:showWhenLocked="true" />
+
+        <service
+            android:name=".CaptionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <service
             android:name=".MediaListenerService"

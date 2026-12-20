@@ -78,6 +78,14 @@
             </LinearLayout>
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCaption"
+                style="@style/IconText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="Canlı altyazı"
+                android:text="🎙" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnKeepOn"
                 style="@style/IconText"
                 android:layout_width="wrap_content"
@@ -145,6 +153,19 @@
                     android:lineSpacingExtra="4dp"
                     android:textColor="@color/text2"
                     android:textSize="16sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnStartCaption"
+                    android:layout_width="wrap_content"
+                    android:layout_height="56dp"
+                    android:layout_marginTop="22dp"
+                    android:fontFamily="@font/jakarta_extrabold"
+                    android:paddingLeft="24dp"
+                    android:paddingRight="24dp"
+                    android:text="🎙  Canlı altyazıyı başlat"
+                    android:textSize="16sp"
+                    android:visibility="gone"
+                    app:cornerRadius="28dp" />
             </LinearLayout>
         </FrameLayout>
 

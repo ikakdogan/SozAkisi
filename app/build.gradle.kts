@@ -11,8 +11,8 @@ android {
         applicationId = "com.kaan.sozakisi"
         minSdk = 27
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
     buildFeatures {
@@ -44,4 +44,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
     // Cihaz üzerinde, ücretsiz İngilizce -> Türkçe çeviri
     implementation("com.google.mlkit:translate:17.0.3")
+    // Telefonda çalışan konuşma tanıma (canlı altyazı)
+    implementation("com.alphacephei:vosk-android:0.3.47@aar")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
 }
