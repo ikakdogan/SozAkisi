@@ -60,8 +60,10 @@ class MainActivity : AppCompatActivity() {
         b.btnOverlay.visibility = if (overlayOk) View.GONE else View.VISIBLE
 
         lifecycleScope.launch {
-            val n = withContext(Dispatchers.IO) { WordDb(this@MainActivity).all().size }
-            b.btnPool.text = if (n > 0) "Kelime Havuzu  ·  $n" else "Kelime Havuzu"
+            val (total, today) = withContext(Dispatchers.IO) { WordDb(this@MainActivity).stats() }
+            b.statTotal.text = "📚 $total kelime"
+            b.statToday.text = if (today > 0) "✨ bugün $today yeni" else "✨ bugün henüz yok"
+            b.btnPool.text = if (total > 0) "Kelime Havuzu  ·  $total" else "Kelime Havuzu"
         }
     }
 }

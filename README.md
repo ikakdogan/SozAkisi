@@ -1,6 +1,6 @@
 # Söz Akışı
 
-Spotify'da çalan şarkının sözlerini İngilizce + Türkçe olarak akıtır, kilit ekranında da gösterir.
+Spotify, YouTube Music veya YouTube'da çalan şarkının sözlerini İngilizce + Türkçe olarak akıtır, kilit ekranında da gösterir.
 Kelimeye dokununca Türkçesi, okunuşu (IPA) ve sesli telaffuzu çıkar; kelime **Kelime Havuzu**na eklenir.
 
 ## APK nasıl çıkarılır (GitHub ile, bilgisayara program kurmadan)

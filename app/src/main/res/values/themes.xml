@@ -18,11 +18,46 @@
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
+
+        <!-- Uygulama genelinde font: Plus Jakarta Sans -->
+        <item name="android:fontFamily">@font/jakarta</item>
+        <item name="fontFamily">@font/jakarta</item>
+        <item name="textAppearanceLabelLarge">@style/Txt.LabelLarge</item>
+        <item name="textAppearanceBodyLarge">@style/Txt.BodyLarge</item>
+        <item name="textAppearanceBodyMedium">@style/Txt.BodyMedium</item>
+        <item name="textAppearanceTitleMedium">@style/Txt.TitleMedium</item>
+        <item name="textAppearanceHeadlineSmall">@style/Txt.HeadlineSmall</item>
+    </style>
+
+    <style name="Txt.LabelLarge" parent="TextAppearance.Material3.LabelLarge">
+        <item name="android:fontFamily">@font/jakarta_bold</item>
+        <item name="fontFamily">@font/jakarta_bold</item>
+        <item name="android:letterSpacing">0.01</item>
+    </style>
+
+    <style name="Txt.BodyLarge" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:fontFamily">@font/jakarta</item>
+        <item name="fontFamily">@font/jakarta</item>
+    </style>
+
+    <style name="Txt.BodyMedium" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:fontFamily">@font/jakarta</item>
+        <item name="fontFamily">@font/jakarta</item>
+    </style>
+
+    <style name="Txt.TitleMedium" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:fontFamily">@font/jakarta_bold</item>
+        <item name="fontFamily">@font/jakarta_bold</item>
+    </style>
+
+    <style name="Txt.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:fontFamily">@font/bricolage_bold</item>
+        <item name="fontFamily">@font/bricolage_bold</item>
     </style>
 
     <style name="Round12">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">12dp</item>
+        <item name="cornerSize">14dp</item>
     </style>
 
     <!-- Alt çubuktaki EN+TR / EN / TR düğmeleri -->
@@ -51,18 +86,29 @@
 
     <style name="SectionLabel">
         <item name="android:textSize">13sp</item>
-        <item name="android:textColor">@color/text2</item>
-        <item name="android:letterSpacing">0.08</item>
+        <item name="android:textColor">@color/text3</item>
+        <item name="android:fontFamily">@font/jakarta_bold</item>
+        <item name="android:letterSpacing">0.1</item>
         <item name="android:textAllCaps">true</item>
-        <item name="android:layout_marginTop">32dp</item>
+        <item name="android:layout_marginTop">30dp</item>
         <item name="android:layout_marginBottom">10dp</item>
     </style>
 
     <style name="Card">
         <item name="cardBackgroundColor">@color/surface</item>
-        <item name="cardCornerRadius">20dp</item>
+        <item name="cardCornerRadius">22dp</item>
         <item name="cardElevation">0dp</item>
         <item name="strokeWidth">0dp</item>
         <item name="android:layout_marginBottom">12dp</item>
+    </style>
+
+    <style name="StatChip">
+        <item name="android:background">@drawable/bg_chip</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">@font/jakarta_bold</item>
     </style>
 </resources>

@@ -4,9 +4,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
 import android.graphics.RenderEffect
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -22,6 +22,7 @@ import android.text.Spanned
 import android.text.TextPaint
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
@@ -29,6 +30,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.ColorUtils
+import androidx.palette.graphics.Palette
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.kaan.sozakisi.databinding.ActivityLyricsBinding
@@ -51,7 +55,8 @@ class LyricsActivity : AppCompatActivity() {
     private data class Row(val root: LinearLayout, val en: TextView, val tr: TextView)
 
     private companion object {
-        const val DIM = 0.32f
+        const val DIM = 0.35f
+        const val DIM_SCALE = 0.94f
     }
 
     private lateinit var b: ActivityLyricsBinding
@@ -73,6 +78,12 @@ class LyricsActivity : AppCompatActivity() {
     private var loadJob: Job? = null
     private var lastArt: Bitmap? = null
     private var lastArtUri: String? = null
+    private var savedWords: Set<String> = emptySet()
+    private var playerPkg: String? = null
+    private var tickCount = 0
+    private val lyricFont by lazy { ResourcesCompat.getFont(this, R.font.jakarta_extrabold) }
+    private val trFont by lazy { ResourcesCompat.getFont(this, R.font.jakarta_semibold) }
+    private val trFontBold by lazy { ResourcesCompat.getFont(this, R.font.jakarta_extrabold) }
 
     // ---------------------------------------------------------------- yaşam döngüsü
 
@@ -172,7 +183,7 @@ class LyricsActivity : AppCompatActivity() {
             r.en.visibility = if (m == 2) View.GONE else View.VISIBLE
             r.tr.visibility = if (m == 1 || r.tr.text.isNullOrBlank()) View.GONE else View.VISIBLE
             r.tr.textSize = if (m == 2) 26f else 18f
-            r.tr.setTypeface(null, if (m == 2) Typeface.BOLD else Typeface.NORMAL)
+            r.tr.typeface = if (m == 2) trFontBold else trFont
         }
     }
 
@@ -242,15 +253,21 @@ class LyricsActivity : AppCompatActivity() {
     }
 
     private fun pickController(list: List<MediaController>) {
-        val chosen = list.firstOrNull { it.packageName == SPOTIFY_PACKAGE }
-            ?: list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+        // Önce o an çalan desteklenen uygulama (Spotify / YouTube Music / YouTube), sonra çalan herhangi biri
+        fun playing(c: MediaController) = c.playbackState?.state == PlaybackState.STATE_PLAYING
+        val chosen = list.firstOrNull { playing(it) && it.packageName in SUPPORTED_PLAYERS }
+            ?: list.firstOrNull { playing(it) }
+            ?: controller?.takeIf { cur -> list.any { it.sessionToken == cur.sessionToken } }
+            ?: list.firstOrNull { it.packageName == SPOTIFY_PACKAGE }
+            ?: list.firstOrNull { it.packageName in SUPPORTED_PLAYERS }
         if (chosen != null && chosen.sessionToken == controller?.sessionToken) return
         controller?.unregisterCallback(controllerCallback)
         controller = chosen
         if (chosen == null) {
-            if (lyrics == null) showMessage("🎵\n\nSpotify'da bir şarkı çal,\nsözler burada akacak.")
+            if (lyrics == null) showMessage("🎵\n\nSpotify, YouTube Music ya da YouTube'da\nbir şarkı aç, sözler burada akacak.")
             return
         }
+        playerPkg = chosen.packageName
         chosen.registerCallback(controllerCallback, handler)
         onMetadata(chosen.metadata)
     }
@@ -267,10 +284,12 @@ class LyricsActivity : AppCompatActivity() {
         trackKey = key
         offsetMs = 0
         updateOffsetLabel()
-        songLabel = if (artist.isBlank()) title else "$title — $artist"
-        b.songTitle.text = title
-        b.songArtist.text = artist
-        loadLyrics(title, artist, duration)
+        val track = TrackParser.parse(playerPkg, title, artist, duration)
+        songLabel = if (track.artist.isBlank()) track.title else "${track.title} — ${track.artist}"
+        b.songTitle.text = track.title
+        val src = playerName(playerPkg)
+        b.songArtist.text = listOfNotNull(track.artist.ifBlank { null }, src).joinToString("  ·  ")
+        loadLyrics(track)
     }
 
     private fun setArt(md: MediaMetadata) {
@@ -301,6 +320,20 @@ class LyricsActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= 31) {
                 b.bgArt.setRenderEffect(RenderEffect.createBlurEffect(50f, 50f, Shader.TileMode.CLAMP))
             }
+            // Spotify / Apple Music gibi: kapağın baskın renginden arka plan
+            Palette.from(bmp).maximumColorCount(16).generate { p ->
+                val base = ContextCompat.getColor(this, R.color.purple)
+                val c = p?.getVibrantColor(p.getDominantColor(base)) ?: base
+                val hsl = FloatArray(3)
+                ColorUtils.colorToHSL(c, hsl)
+                hsl[2] = hsl[2].coerceIn(0.18f, 0.32f)      // gözü yormayacak koyulukta
+                hsl[1] = hsl[1].coerceAtMost(0.75f)
+                val tint = ColorUtils.HSLToColor(hsl)
+                b.rootFrame.background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(tint, ContextCompat.getColor(this, R.color.bg))
+                )
+            }
         } catch (e: Exception) {
             // kapak gösterilemezse varsayılan arka plan kalır
         }
@@ -317,7 +350,7 @@ class LyricsActivity : AppCompatActivity() {
 
     // ---------------------------------------------------------------- sözler
 
-    private fun loadLyrics(title: String, artist: String, durationMs: Long) {
+    private fun loadLyrics(track: Track) {
         loadJob?.cancel()
         b.lines.removeAllViews()
         rows.clear()
@@ -327,9 +360,16 @@ class LyricsActivity : AppCompatActivity() {
         showLoading("Sözler aranıyor…")
         b.scroll.scrollTo(0, 0)
         loadJob = lifecycleScope.launch {
-            val l = withContext(Dispatchers.IO) { LyricsRepository.find(title, artist, durationMs) }
+            savedWords = withContext(Dispatchers.IO) { db.wordSet() }
+            val l = withContext(Dispatchers.IO) {
+                LyricsRepository.find(track.title, track.artist, track.durationMs, track.toleranceMs)
+            }
             if (l == null) {
-                showMessage("😕\n\nBu şarkının sözlerini bulamadım.\nBaşka bir şarkı deneyin.")
+                showMessage(
+                    if (playerPkg == YOUTUBE_PACKAGE)
+                        "🎬\n\nBu videoda şarkı sözü bulamadım.\n\nKonuşma videoları için Android'in Canlı Altyazı özelliğini aç: ses tuşuna bas → altyazı simgesi."
+                    else "😕\n\nBu şarkının sözlerini bulamadım.\nBaşka bir şarkı deneyin."
+                )
                 return@launch
             }
             lyrics = l
@@ -361,11 +401,13 @@ class LyricsActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, dp(12), 0, dp(12))
                 alpha = startAlpha
+                pivotX = 0f
+                if (l.synced) { scaleX = DIM_SCALE; scaleY = DIM_SCALE }
             }
             val en = TextView(this).apply {
-                textSize = 26f
+                textSize = 27f
                 setTextColor(white)
-                setTypeface(typeface, Typeface.BOLD)
+                typeface = lyricFont
                 setLineSpacing(dp(2).toFloat(), 1f)
                 text = clickableLine(line.text, i)
                 movementMethod = LinkMovementMethod.getInstance()
@@ -374,6 +416,7 @@ class LyricsActivity : AppCompatActivity() {
             val tr = TextView(this).apply {
                 textSize = 18f
                 setTextColor(yellow)
+                typeface = trFont
                 setPadding(0, dp(4), 0, 0)
                 visibility = View.GONE
             }
@@ -388,15 +431,20 @@ class LyricsActivity : AppCompatActivity() {
     private fun clickableLine(text: String, lineIndex: Int): CharSequence {
         if (text.isBlank()) return "♪"
         val sp = SpannableString(text)
+        val pink = ContextCompat.getColor(this, R.color.pink)
         Regex("[A-Za-z]+(?:['’][A-Za-z]+)?").findAll(text).forEach { m ->
             val w = m.value
+            val saved = w.replace('’', '\'').lowercase(Locale.US) in savedWords
             sp.setSpan(object : ClickableSpan() {
                 override fun onClick(widget: View) {
+                    widget.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     onWord(w, lineIndex)
                 }
 
                 override fun updateDrawState(ds: TextPaint) {
-                    ds.isUnderlineText = false
+                    // Havuzdaki kelimeler pembe ve altı çizili: öğrendiklerini sözlerde gör
+                    ds.isUnderlineText = saved
+                    if (saved) ds.color = pink
                 }
             }, m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
@@ -406,6 +454,10 @@ class LyricsActivity : AppCompatActivity() {
     private val tick = object : Runnable {
         override fun run() {
             updateCurrentLine()
+            // Başka bir uygulamada müzik başlarsa ona geç (yaklaşık 3 sn'de bir kontrol)
+            if (++tickCount % 25 == 0 && controller?.playbackState?.state != PlaybackState.STATE_PLAYING) {
+                refreshSessions()
+            }
             handler.postDelayed(this, 120)
         }
     }
@@ -423,8 +475,8 @@ class LyricsActivity : AppCompatActivity() {
             if (l.lines[mid].timeMs <= pos) { idx = mid; lo = mid + 1 } else hi = mid - 1
         }
         if (idx == current) return
-        rows.getOrNull(current)?.root?.animate()?.alpha(DIM)?.setDuration(300)?.start()
-        rows.getOrNull(idx)?.root?.animate()?.alpha(1f)?.setDuration(300)?.start()
+        rows.getOrNull(current)?.root?.animate()?.alpha(DIM)?.scaleX(DIM_SCALE)?.scaleY(DIM_SCALE)?.setDuration(320)?.start()
+        rows.getOrNull(idx)?.root?.animate()?.alpha(1f)?.scaleX(1f)?.scaleY(1f)?.setDuration(320)?.start()
         current = idx
         if (idx >= 0 && SystemClock.elapsedRealtime() - lastUserScroll > 3500) centerOn(idx)
     }
@@ -464,6 +516,8 @@ class LyricsActivity : AppCompatActivity() {
             s.wSaved.text = "Havuzdan çıkarıldı"
             s.wSaved.setTextColor(ContextCompat.getColor(this, R.color.text2))
             s.wRemove.visibility = View.GONE
+            savedWords = savedWords - word
+            refreshHighlights()
         }
         dialog.show()
 
@@ -489,8 +543,17 @@ class LyricsActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) {
                     db.addOrBump(word, tr?.main ?: "", info?.ipa ?: "", line, song)
                 }
+                if (word !in savedWords) {
+                    savedWords = savedWords + word
+                    refreshHighlights()
+                }
             }
         }
+    }
+
+    private fun refreshHighlights() {
+        val l = lyrics ?: return
+        rows.forEachIndexed { i, r -> l.lines.getOrNull(i)?.let { r.en.text = clickableLine(it.text, i) } }
     }
 
     private fun speak(text: String, slow: Boolean) {

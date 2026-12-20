@@ -60,6 +60,39 @@ class WordDb(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "kelime_ha
         writableDatabase.delete("words", "word=?", arrayOf(word))
     }
 
+    /** Havuzdaki tüm kelimeler (vurgulama için). */
+    @Synchronized
+    fun wordSet(): Set<String> {
+        val out = HashSet<String>()
+        readableDatabase.rawQuery("SELECT word FROM words", null).use { c ->
+            while (c.moveToNext()) out.add(c.getString(0))
+        }
+        return out
+    }
+
+    /** (toplam, bugün eklenen) */
+    @Synchronized
+    fun stats(): Pair<Int, Int> {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        var total = 0
+        var today = 0
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*), SUM(CASE WHEN added >= ? THEN 1 ELSE 0 END) FROM words",
+            arrayOf(cal.timeInMillis.toString())
+        ).use { c ->
+            if (c.moveToFirst()) {
+                total = c.getInt(0)
+                today = if (c.isNull(1)) 0 else c.getInt(1)
+            }
+        }
+        return total to today
+    }
+
     @Synchronized
     fun all(): List<Word> {
         val out = mutableListOf<Word>()

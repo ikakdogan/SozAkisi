@@ -12,21 +12,23 @@ data class Lyrics(val lines: List<LyricLine>, val synced: Boolean)
  */
 object LyricsRepository {
 
-    fun find(title: String, artist: String, durationMs: Long): Lyrics? {
+    fun find(title: String, artist: String, durationMs: Long, toleranceMs: Long = 15_000): Lyrics? {
         val attempts = linkedSetOf(
             title to artist,
             clean(title) to primaryArtist(artist),
-        )
+        ).filter { it.first.isNotBlank() }
         var plainFallback: Lyrics? = null
         for ((t, a) in attempts) {
-            val r = pick(Net.get("https://lrclib.net/api/search?track_name=${enc(t)}&artist_name=${enc(a)}"), durationMs)
+            val url = if (a.isBlank()) "https://lrclib.net/api/search?track_name=${enc(t)}"
+            else "https://lrclib.net/api/search?track_name=${enc(t)}&artist_name=${enc(a)}"
+            val r = pick(Net.get(url), durationMs, toleranceMs)
             if (r != null) {
                 if (r.synced) return r
                 if (plainFallback == null) plainFallback = r
             }
         }
-        val q = "${clean(title)} ${primaryArtist(artist)}"
-        val r = pick(Net.get("https://lrclib.net/api/search?q=${enc(q)}"), durationMs)
+        val q = "${clean(title)} ${primaryArtist(artist)}".trim()
+        val r = pick(Net.get("https://lrclib.net/api/search?q=${enc(q)}"), durationMs, toleranceMs)
         if (r != null && r.synced) return r
         return plainFallback ?: r
     }
@@ -41,7 +43,7 @@ object LyricsRepository {
     private fun primaryArtist(a: String): String =
         a.split(",", "&", " feat.", " ft.", " x ").first().trim().ifBlank { a }
 
-    private fun pick(json: String?, durationMs: Long): Lyrics? {
+    private fun pick(json: String?, durationMs: Long, toleranceMs: Long): Lyrics? {
         if (json == null) return null
         return try {
             val arr = JSONArray(json)
@@ -59,8 +61,8 @@ object LyricsRepository {
                 }
                 if (plain == null) plain = o.str("plainLyrics")
             }
-            // Süre 15 sn'den fazla tutmuyorsa büyük ihtimalle başka bir sürüm
-            if (bestSynced != null && (durationMs <= 0 || bestScore < 15_000)) {
+            // Süre çok tutmuyorsa büyük ihtimalle başka bir sürüm/şarkı
+            if (bestSynced != null && (durationMs <= 0 || bestScore < toleranceMs)) {
                 val lines = parseLrc(bestSynced)
                 if (lines.isNotEmpty()) return Lyrics(lines, true)
             }

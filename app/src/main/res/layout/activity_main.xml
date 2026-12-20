@@ -15,27 +15,75 @@
         android:paddingEnd="22dp"
         android:paddingBottom="32dp">
 
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="🎧"
-            android:textSize="44sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:layout_width="wrap_content"
+            <ImageView
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/logo" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/bricolage_extrabold"
+                    android:includeFontPadding="false"
+                    android:text="Söz Akışı"
+                    android:textColor="@color/text"
+                    android:textSize="36sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFamily="@font/bricolage_bold"
+                    android:text="Dinle. Oku. Öğren."
+                    android:textColor="@color/accent"
+                    android:textSize="18sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Söz Akışı"
-            android:textColor="@color/text"
-            android:textSize="34sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="22dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/statTotal"
+                style="@style/StatChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="📚 0 kelime"
+                android:textColor="@color/text" />
+
+            <TextView
+                android:id="@+id/statToday"
+                style="@style/StatChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="✨ bugün 0 yeni"
+                android:textColor="@color/pink" />
+        </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="16dp"
             android:lineSpacingExtra="3dp"
-            android:text="Şarkıyı dinle, sözleri İngilizce ve Türkçe takip et. Bilmediğin kelimeye dokun, anlamını öğren."
+            android:text="Spotify, YouTube Music veya YouTube'da şarkı aç; sözler İngilizce ve Türkçe aksın. Bilmediğin kelimeye dokun, havuzuna eklensin."
             android:textColor="@color/text2"
             android:textSize="15sp" />
 
@@ -43,10 +91,10 @@
             android:id="@+id/btnOpen"
             android:layout_width="match_parent"
             android:layout_height="62dp"
-            android:layout_marginTop="28dp"
-            android:text="Sözleri Aç"
+            android:layout_marginTop="24dp"
+            android:fontFamily="@font/jakarta_extrabold"
+            android:text="▶  Sözleri Aç"
             android:textSize="17sp"
-            android:textStyle="bold"
             app:cornerRadius="31dp" />
 
         <com.google.android.material.button.MaterialButton

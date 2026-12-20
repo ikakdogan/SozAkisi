@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootFrame"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg">
@@ -10,7 +11,7 @@
         android:id="@+id/bgArt"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:alpha="0.6"
+        android:alpha="0.45"
         android:importantForAccessibility="no"
         android:scaleType="centerCrop"
         android:src="@drawable/bg_default_art" />
@@ -59,10 +60,10 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
+                    android:fontFamily="@font/bricolage_bold"
                     android:text="Söz Akışı"
                     android:textColor="@color/text"
-                    android:textSize="17sp"
-                    android:textStyle="bold" />
+                    android:textSize="18sp" />
 
                 <TextView
                     android:id="@+id/songArtist"
