@@ -31,6 +31,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -90,6 +91,8 @@ class LyricsActivity : AppCompatActivity() {
     private var playerPkg: String? = null
     private var tickCount = 0
     private var captionMode = false
+    private var seeking = false
+    private var lastPlaying: Boolean? = null
     private var captionJob: Job? = null
     private var partialView: TextView? = null
 
@@ -208,6 +211,37 @@ class LyricsActivity : AppCompatActivity() {
         }
         b.btnPool.setOnClickListener { startActivity(Intent(this, WordPoolActivity::class.java)) }
         updateOffsetLabel()
+
+        // Müzik kontrolleri (Spotify / YouTube Music / YouTube)
+        b.btnPrev.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            controller?.transportControls?.skipToPrevious()
+        }
+        b.btnNext.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            controller?.transportControls?.skipToNext()
+        }
+        b.btnPlay.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            val c = controller ?: return@setOnClickListener
+            if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause()
+            else c.transportControls.play()
+        }
+        b.seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser) b.posText.text = fmt(progress.toLong())
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar) {
+                seeking = true
+            }
+
+            override fun onStopTrackingTouch(sb: SeekBar) {
+                seeking = false
+                controller?.transportControls?.seekTo(sb.progress.toLong())
+                lastUserScroll = 0L // sözler hemen yeni yere kaysın
+            }
+        })
     }
 
     private fun mode(): Int = prefs.getInt(Prefs.MODE, 0)
@@ -492,6 +526,7 @@ class LyricsActivity : AppCompatActivity() {
     private val tick = object : Runnable {
         override fun run() {
             updateCurrentLine()
+            updatePlayer()
             // Başka bir uygulamada müzik başlarsa ona geç (yaklaşık 3 sn'de bir kontrol)
             if (++tickCount % 25 == 0 && controller?.playbackState?.state != PlaybackState.STATE_PLAYING) {
                 refreshSessions()
@@ -517,6 +552,44 @@ class LyricsActivity : AppCompatActivity() {
         rows.getOrNull(idx)?.root?.animate()?.alpha(1f)?.scaleX(1f)?.scaleY(1f)?.setDuration(320)?.start()
         current = idx
         if (idx >= 0 && SystemClock.elapsedRealtime() - lastUserScroll > 3500) centerOn(idx)
+    }
+
+    private fun updatePlayer() {
+        val c = controller
+        if (c == null) {
+            b.player.visibility = View.GONE
+            return
+        }
+        b.player.visibility = View.VISIBLE
+        val st = c.playbackState
+        val playing = st?.state == PlaybackState.STATE_PLAYING
+        if (playing != lastPlaying) {
+            lastPlaying = playing
+            b.btnPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        }
+        val actions = st?.actions ?: 0L
+        b.btnPrev.alpha = if ((actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L || actions == 0L) 1f else 0.35f
+        b.btnNext.alpha = if ((actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L || actions == 0L) 1f else 0.35f
+
+        val dur = c.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        b.seek.isEnabled = dur > 0 && (actions == 0L || (actions and PlaybackState.ACTION_SEEK_TO) != 0L)
+        if (dur > 0) {
+            if (b.seek.max != dur.toInt()) b.seek.max = dur.toInt()
+            b.durText.text = fmt(dur)
+        } else {
+            b.durText.text = "--:--"
+        }
+        if (!seeking) {
+            val pos = (position(c) - offsetMs).coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
+            b.seek.progress = pos.toInt()
+            b.posText.text = fmt(pos)
+        }
+    }
+
+    private fun fmt(ms: Long): String {
+        val t = ms / 1000
+        return if (t >= 3600) String.format(Locale.US, "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+        else String.format(Locale.US, "%d:%02d", t / 60, t % 60)
     }
 
     private fun centerOn(i: Int) {
